@@ -70,3 +70,32 @@ CREATE EXTENSION IF NOT EXISTS pg_cron;
 -- 4. Создайте функцию, которая будет доставать только свежие данные (за вчерашний день)
 -- и будет сохранять их в образе Docker по пути /tmp/users_audit_export_,
 -- а далее указываете ту дату, за который этот csv был создан.
+
+CREATE OR REPLACE FUNCTION export_users_audit()
+RETURNS text AS $$
+DECLARE
+    yesterday_date text;
+    file_path text;
+    sql_query text;
+BEGIN
+    yesterday_date := to_char(CURRENT_DATE - INTERVAL '1 day', 'YYYY-MM-DD');
+    file_path := '/tmp/users_audit_export_' || yesterday_date || '.csv';
+    
+    sql_query := 'COPY (
+        SELECT * FROM users_audit 
+        WHERE changed_at >= CURRENT_DATE - INTERVAL ''1 day'' 
+          AND changed_at < CURRENT_DATE
+    ) TO ' || quote_literal(file_path) || ' WITH CSV HEADER';
+
+    EXECUTE sql_query;
+    RETURN file_path;
+END;
+$$ LANGUAGE plpgsql;
+
+-- 5. Установите планировщик pg_cron на 3:00 ночи.
+SELECT cron.schedule('export_audit_job', '0 3 * * *', 'SELECT export_users_audit()');
+
+-- Проверка работоспособности cron и функции
+SELECT cron.schedule('test', '* * * * *', 'SELECT export_users_audit()');
+SELECT * FROM cron.job_run_details ORDER BY start_time DESC LIMIT 5;
+SELECT cron.unschedule('test');
